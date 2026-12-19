@@ -1,4 +1,4 @@
-<!DOCTYPE html>
+、<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -1703,13 +1703,14 @@
 
     function switchChecklistTab(mode) {
       checklistTab = mode;
-      document.getElementById('cl-tab-daily').classList.toggle('active', mode === 'daily');
-      document.getElementById('cl-tab-plan').classList.toggle('active', mode === 'plan');
+      document.getElementById('cl-tab-daily')?.classList.toggle('active', mode === 'daily');
+      document.getElementById('cl-tab-plan')?.classList.toggle('active', mode === 'plan');
       renderDashboardChecklist();
     }
 
     function renderDashboardChecklist() {
       const box = document.getElementById('dashboard-checklist');
+      if (!box) return;
       if (!box) return;
       if (checklistTab === 'daily') {
         box.innerHTML = BUILTIN_DB.DAILY_TASKS.map(t => {
@@ -2087,10 +2088,10 @@
 
     function switchVocabSubtab(sub) {
       vocabSubtab = sub;
-      document.getElementById('vl-sub-words').classList.toggle('active', sub === 'words');
-      document.getElementById('vl-sub-phrases').classList.toggle('active', sub === 'phrases');
-      document.getElementById('vl-sub-patterns').classList.toggle('active', sub === 'patterns');
-      document.getElementById('vl-filter-bar').style.display = sub === 'words' ? 'flex' : 'none';
+      document.getElementById('vl-sub-words')?.classList.toggle('active', sub === 'words');
+      document.getElementById('vl-sub-phrases')?.classList.toggle('active', sub === 'phrases');
+      document.getElementById('vl-sub-patterns')?.classList.toggle('active', sub === 'patterns');
+      const _vlfb = document.getElementById('vl-filter-bar'); if (_vlfb) _vlfb.style.display = sub === 'words' ? 'flex' : 'none';
       renderVocabLab();
     }
 
