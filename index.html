@@ -1,4 +1,4 @@
-、<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8">
@@ -608,6 +608,7 @@
             <option value="1.75">语速 1.75x（快速）</option>
             <option value="2.2">语速 2.2x（极快）</option>
           </select>
+          <button type="button" class="btn btn-sm" onclick="copyShareLink()" title="复制纯净分享链接（朋友数据仅存本地）">分享</button>
           <button type="button" class="btn btn-sm" id="topbar-sync-btn" onclick="openCloudSyncPanel()" title="GitHub Gist 跨设备云同步">
             <i data-lucide="cloud" aria-hidden="true" style="width:15px;height:15px;"></i>
             <span id="topbar-sync-label">云同步</span>
@@ -1163,6 +1164,7 @@
           <div class="btn-row">
             <button type="button" class="btn btn-primary btn-sm" id="sync-push-btn" onclick="syncPushToGist()">推送到云端</button>
             <button type="button" class="btn btn-sm" id="sync-pull-btn" onclick="syncPullFromGist()">从云端拉取</button>
+            <button type="button" class="btn btn-sm" onclick="copyMyAutoSyncLink()" title="仅限本人保存，以后点开即可免输入自动同步">复制我的免输链接</button>
             <button type="button" class="btn btn-danger btn-sm" onclick="clearSyncConfig(this)">清空</button>
           </div>
           <div id="sync-msg" class="label" style="min-height:1.1rem;"></div>
@@ -1229,7 +1231,8 @@
       customVocab: [],
       customArticles: [],
       customRoleplays: [],
-      customEmailTemplates: {}
+      customEmailTemplates: {},
+      localUpdatedAt: ''
     };
 
     let appState = JSON.parse(JSON.stringify(DEFAULT_STATE));
@@ -1301,12 +1304,65 @@
       refreshAllCounters();
     }
 
+    let _storageWarned = false;
+    function _openBackupDB() {
+      return new Promise((resolve) => {
+        try {
+          if (!window.indexedDB) return resolve(null);
+          const req = indexedDB.open('zhen_zouze_backup_v1', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('kv')) db.createObjectStore('kv');
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+    async function idbGet(key) {
+      const db = await _openBackupDB();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction('kv', 'readonly');
+          const req = tx.objectStore('kv').get(key);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        } catch (e) { resolve(null); }
+      });
+    }
+    function idbSet(key, val) {
+      _openBackupDB().then((db) => {
+        if (!db) return;
+        try {
+          const tx = db.transaction('kv', 'readwrite');
+          tx.objectStore('kv').put(val, key);
+        } catch (e) {}
+      });
+    }
+    function idbDel(key) {
+      _openBackupDB().then((db) => {
+        if (!db) return;
+        try {
+          const tx = db.transaction('kv', 'readwrite');
+          tx.objectStore('kv').delete(key);
+        } catch (e) {}
+      });
+    }
+
     async function loadState() {
       let loaded = null;
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) loaded = JSON.parse(raw);
       } catch (e) {}
+
+      if (!loaded) {
+        try {
+          const idbRaw = await idbGet(STORAGE_KEY);
+          if (idbRaw) loaded = typeof idbRaw === 'string' ? JSON.parse(idbRaw) : idbRaw;
+        } catch (e) {}
+      }
 
       if (!loaded && window.notebookAppApi && typeof window.notebookAppApi.getAppState === 'function') {
         try { loaded = await window.notebookAppApi.getAppState(); } catch (e) {}
@@ -1328,9 +1384,20 @@
     }
 
     function saveState() {
+      appState.localUpdatedAt = new Date().toISOString();
+      const serialized = JSON.stringify(appState);
+      let lsOk = false;
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(appState));
+        localStorage.setItem(STORAGE_KEY, serialized);
+        lsOk = true;
       } catch (e) {}
+      idbSet(STORAGE_KEY, serialized);
+      if (!lsOk && !_storageWarned) {
+        _storageWarned = true;
+        if (typeof showToast === 'function') {
+          showToast('当前浏览器限制了本地缓存（如无痕模式），请改用正常浏览器并开启云同步。', 'error');
+        }
+      }
       if (window.notebookAppApi && typeof window.notebookAppApi.setAppState === 'function') {
         try { window.notebookAppApi.setAppState(appState); } catch (e) {}
       }
@@ -3092,11 +3159,68 @@
     let syncConfig = { token: '', gistId: '', autoSync: true, lastSyncAt: '' };
     let autoSyncTimer = null;
 
-    function loadSyncConfig() {
+    function copyShareLink() {
+      const cleanUrl = window.location.origin + window.location.pathname;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(cleanUrl)
+          .then(() => showToast('已复制分享链接！朋友打开后数据仅存各自本地，互不影响。', 'success'))
+          .catch(() => fallbackCopy(cleanUrl));
+      } else fallbackCopy(cleanUrl);
+    }
+
+    function copyMyAutoSyncLink() {
+      saveSyncConfig();
+      if (!syncConfig.token || !syncConfig.gistId) {
+        showToast('请先完成一次推送，生成 Gist ID 后再复制免输链接。', 'error');
+        return;
+      }
+      const raw = JSON.stringify({ t: syncConfig.token, g: syncConfig.gistId });
+      const encoded = btoa(unescape(encodeURIComponent(raw)));
+      const myUrl = window.location.origin + window.location.pathname + '#autosync=' + encoded;
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(myUrl)
+          .then(() => showToast('已复制本人专属免输链接（请仅存自己备忘录，勿发他人）！', 'success'))
+          .catch(() => fallbackCopy(myUrl));
+      } else fallbackCopy(myUrl);
+    }
+
+    function applyHashAutoSync() {
+      try {
+        const hash = window.location.hash || '';
+        if (!hash.startsWith('#autosync=')) return false;
+        const encoded = hash.slice('#autosync='.length).trim();
+        if (!encoded) return false;
+        const decoded = JSON.parse(decodeURIComponent(escape(atob(encoded))));
+        if (decoded && decoded.t && decoded.g) {
+          syncConfig.token = String(decoded.t).trim();
+          syncConfig.gistId = String(decoded.g).trim();
+          syncConfig.autoSync = true;
+          syncConfig.lastSyncAt = '';
+          const _scStr = JSON.stringify(syncConfig);
+          try { localStorage.setItem(SYNC_CONFIG_KEY, _scStr); } catch (e) {}
+          idbSet(SYNC_CONFIG_KEY, _scStr);
+          try { history.replaceState(null, '', window.location.origin + window.location.pathname); } catch (e) {}
+          return true;
+        }
+      } catch (e) {}
+      return false;
+    }
+
+    async function loadSyncConfig() {
+      let parsed = null;
       try {
         const raw = localStorage.getItem(SYNC_CONFIG_KEY);
-        if (raw) syncConfig = Object.assign({ token: '', gistId: '', autoSync: true, lastSyncAt: '' }, JSON.parse(raw));
+        if (raw) parsed = JSON.parse(raw);
       } catch (e) {}
+      if (!parsed) {
+        try {
+          const idbRaw = await idbGet(SYNC_CONFIG_KEY);
+          if (idbRaw) parsed = typeof idbRaw === 'string' ? JSON.parse(idbRaw) : idbRaw;
+        } catch (e) {}
+      }
+      if (parsed && typeof parsed === 'object') {
+        syncConfig = Object.assign({ token: '', gistId: '', autoSync: true, lastSyncAt: '' }, parsed);
+      }
     }
 
     function saveSyncConfig() {
@@ -3106,9 +3230,9 @@
       if (tEl) syncConfig.token = tEl.value.trim();
       if (gEl) syncConfig.gistId = gEl.value.trim();
       if (aEl) syncConfig.autoSync = !!aEl.checked;
-      try {
-        localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
-      } catch (e) {}
+      const serialized = JSON.stringify(syncConfig);
+      try { localStorage.setItem(SYNC_CONFIG_KEY, serialized); } catch (e) {}
+      idbSet(SYNC_CONFIG_KEY, serialized);
       renderSyncUI();
     }
 
@@ -3157,7 +3281,13 @@
         }
         const parsed = JSON.parse(rawContent);
         const cloudTime = parsed.updatedAt || '';
-        if (syncConfig.lastSyncAt && cloudTime && cloudTime <= syncConfig.lastSyncAt) {
+        const localTime = appState.localUpdatedAt || '';
+        if (localTime && cloudTime && localTime > cloudTime) {
+          isSyncBusy = false;
+          if (syncConfig.autoSync) syncPushToGist(true);
+          return;
+        }
+        if (syncConfig.lastSyncAt && cloudTime && cloudTime <= syncConfig.lastSyncAt && localTime) {
           return;
         }
         const incoming = parsed.appState || parsed;
@@ -3170,11 +3300,16 @@
           customRoleplays: Array.isArray(incoming.customRoleplays) ? incoming.customRoleplays : [],
           customEmailTemplates: incoming.customEmailTemplates || {},
           quizHistory: Array.isArray(incoming.quizHistory) ? incoming.quizHistory : [],
-          errorBook: Array.isArray(incoming.errorBook) ? incoming.errorBook : []
+          errorBook: Array.isArray(incoming.errorBook) ? incoming.errorBook : [],
+          localUpdatedAt: cloudTime || new Date().toISOString()
         });
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); } catch (e) {}
+        const _appStr = JSON.stringify(appState);
+        try { localStorage.setItem(STORAGE_KEY, _appStr); } catch (e) {}
+        idbSet(STORAGE_KEY, _appStr);
         syncConfig.lastSyncAt = cloudTime || new Date().toISOString();
-        try { localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig)); } catch (e) {}
+        const _scStr2 = JSON.stringify(syncConfig);
+        try { localStorage.setItem(SYNC_CONFIG_KEY, _scStr2); } catch (e) {}
+        idbSet(SYNC_CONFIG_KEY, _scStr2);
         initUI();
         showToast('已自动同步云端最新学习进度！', 'success');
       } catch (e) {} finally { isSyncBusy = false; }
@@ -3216,6 +3351,7 @@
       btn.textContent = '清空配置';
       syncConfig = { token: '', gistId: '', autoSync: false, lastSyncAt: '' };
       try { localStorage.removeItem(SYNC_CONFIG_KEY); } catch (e) {}
+      idbDel(SYNC_CONFIG_KEY);
       const msg = document.getElementById('sync-msg');
       if (msg) msg.textContent = '已清空本机同步配置（云端 Gist 与本地学习数据不受影响）。';
       renderSyncUI();
@@ -3233,7 +3369,7 @@
       autoSyncTimer = setTimeout(() => {
         autoSyncDirty = false;
         syncPushToGist(true);
-      }, 1500);
+      }, 600);
     }
 
     function flushAutoSyncOnHide() {
@@ -3243,18 +3379,21 @@
       const nowIso = new Date().toISOString();
       const payload = JSON.stringify({ backupVersion: 1, updatedAt: nowIso, appState });
       try {
+        const _bodyStr = JSON.stringify({ files: { [SYNC_FILENAME]: { content: payload } } });
         fetch('https://api.github.com/gists/' + encodeURIComponent(syncConfig.gistId), {
           method: 'PATCH',
-          keepalive: true,
+          keepalive: _bodyStr.length < 60000,
           headers: {
             'Accept': 'application/vnd.github+json',
             'Authorization': 'Bearer ' + syncConfig.token,
             'Content-Type': 'application/json'
           },
-          body: JSON.stringify({ files: { [SYNC_FILENAME]: { content: payload } } })
+          body: _bodyStr
         });
         syncConfig.lastSyncAt = nowIso;
-        localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig));
+        const _scFlush = JSON.stringify(syncConfig);
+        try { localStorage.setItem(SYNC_CONFIG_KEY, _scFlush); } catch (e) {}
+        idbSet(SYNC_CONFIG_KEY, _scFlush);
       } catch (e) {}
     }
 
@@ -3315,7 +3454,7 @@
         const data = await res.json();
         if (data && data.id) syncConfig.gistId = data.id;
         syncConfig.lastSyncAt = nowIso;
-        try { localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig)); } catch (e) {}
+        const _scPush = JSON.stringify(syncConfig); try { localStorage.setItem(SYNC_CONFIG_KEY, _scPush); } catch (e) {} idbSet(SYNC_CONFIG_KEY, _scPush);
         renderSyncUI();
         const okMsg = isCreate ? ('已自动创建私有 Gist 并推送成功！Gist ID：' + syncConfig.gistId) : ('推送成功（' + nowIso.slice(11, 19) + ' UTC）');
         if (msg) msg.textContent = okMsg;
@@ -3385,9 +3524,14 @@
           quizHistory: Array.isArray(incoming.quizHistory) ? incoming.quizHistory : [],
           errorBook: Array.isArray(incoming.errorBook) ? incoming.errorBook : []
         });
-        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(appState)); } catch (e) {}
-        syncConfig.lastSyncAt = parsed.updatedAt || new Date().toISOString();
-        try { localStorage.setItem(SYNC_CONFIG_KEY, JSON.stringify(syncConfig)); } catch (e) {}
+        appState.localUpdatedAt = parsed.updatedAt || new Date().toISOString();
+        const _appPull = JSON.stringify(appState);
+        try { localStorage.setItem(STORAGE_KEY, _appPull); } catch (e) {}
+        idbSet(STORAGE_KEY, _appPull);
+        syncConfig.lastSyncAt = appState.localUpdatedAt;
+        const _scPull = JSON.stringify(syncConfig);
+        try { localStorage.setItem(SYNC_CONFIG_KEY, _scPull); } catch (e) {}
+        idbSet(SYNC_CONFIG_KEY, _scPull);
         initUI();
         if (msg) msg.textContent = '已从云端拉取最新数据（共 ' + getAllVocab().length + ' 词）。';
         showToast('云端数据拉取成功，已刷新全部模块！', 'success');
@@ -3437,7 +3581,8 @@
     }
 
     document.addEventListener('DOMContentLoaded', async () => {
-      loadSyncConfig();
+      await loadSyncConfig();
+      const _fromMyLink = applyHashAutoSync();
       await loadState();
       initDropzone();
       initUI();
