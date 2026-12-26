@@ -749,6 +749,16 @@
           <button type="button" class="btn" onclick="shuffleFlashcards()">
             <i data-lucide="shuffle" aria-hidden="true" style="width:15px;height:15px;"></i> 随机抽背
           </button>
+          <button type="button" class="btn btn-primary" id="fc-resume-btn" onclick="resumeLastStudyProgress()" style="display:none;">
+            回到上次进度
+          </button>
+        </div>
+        <div id="fc-progress-strip" style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding-top:10px;border-top:var(--hairline);font-size:0.82rem;color:var(--on-surface-variant);">
+          <span id="fc-bookmark-hint">进度自动按词包保存，切词包或查词不丢失。</span>
+          <div style="position:relative;flex:1;min-width:210px;max-width:340px;">
+            <input type="search" id="fc-word-search" class="field-control" placeholder="搜单词或中文，直接定位..." autocomplete="off" style="width:100%;padding:6px 12px;font-size:0.84rem;" oninput="renderFcWordSearchResults()" onfocus="renderFcWordSearchResults()" onkeydown="handleFcWordSearchKey(event)">
+            <div id="fc-word-search-results" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;max-height:260px;overflow-y:auto;background:var(--surface-lowest);border:var(--hairline);border-radius:var(--radius-md);box-shadow:0 8px 24px rgba(0,0,0,0.12);"></div>
+          </div>
         </div>
       </div>
 
@@ -824,7 +834,13 @@
         </div>
 
         <div class="panel">
-          <h3 class="subhead">当前队列词表（点击直达）</h3>
+          <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;">
+            <div class="segmented" role="group" aria-label="闪卡目录视图">
+              <button type="button" class="seg-btn active" id="fc-side-tab-queue" onclick="setFcSideTab('queue')">当前队列</button>
+              <button type="button" class="seg-btn" id="fc-side-tab-history" onclick="setFcSideTab('history')">最近学过 (0)</button>
+            </div>
+            <button type="button" class="btn btn-sm" id="fc-locate-btn" onclick="scrollFcIndexToCurrent()">定位当前</button>
+          </div>
           <div class="deck-index-list" id="fc-index-list"></div>
         </div>
       </div>
@@ -862,6 +878,15 @@
                 <option value="2.2">2.2x 极快</option>
             </select>
             <button type="button" class="btn btn-sm" onclick="toggleWrongOnlyDrill()">重练易错词</button>
+            <button type="button" class="btn btn-primary btn-sm" id="sp-resume-btn" onclick="resumeLastSpellingProgress()" style="display:none;">回到上次拼写</button>
+          </div>
+        </div>
+
+        <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;padding-bottom:var(--space-sm);border-bottom:var(--hairline);font-size:0.82rem;color:var(--on-surface-variant);">
+          <span id="sp-bookmark-hint">拼写进度自动按词包保存，退出重开不丢失。</span>
+          <div style="position:relative;flex:1;min-width:210px;max-width:340px;">
+            <input type="search" id="sp-word-search" class="field-control" placeholder="搜单词或中文，直接定位拼写..." autocomplete="off" style="width:100%;padding:6px 12px;font-size:0.84rem;" oninput="renderSpWordSearchResults()" onfocus="renderSpWordSearchResults()" onkeydown="handleSpWordSearchKey(event)">
+            <div id="sp-word-search-results" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;max-height:260px;overflow-y:auto;background:var(--surface-lowest);border:var(--hairline);border-radius:var(--radius-md);box-shadow:0 8px 24px rgba(0,0,0,0.12);"></div>
           </div>
         </div>
 
@@ -1211,7 +1236,13 @@
       theme: 'light',
       speechRate: 1.0,
       activeTab: 'dashboard',
-      fcProgress: { deck: 'all', cat: 'all', status: 'all', index: 0 },
+      fcProgress: { deck: 'all', cat: 'all', status: 'all', index: 0, wordId: '' },
+      fcBookmarks: {},
+      fcLastStudy: null,
+      fcHistory: [],
+      spProgress: { deck: 'all', index: 0, wordId: '' },
+      spBookmarks: {},
+      spLastStudy: null,
       mastery: {},
       spellingStats: { attempts: 0, correct: 0, streak: 0, wrongIds: [] },
       quizHistory: [],
@@ -1395,7 +1426,13 @@
           customRoleplays: Array.isArray(loaded.customRoleplays) ? loaded.customRoleplays : [],
           customEmailTemplates: loaded.customEmailTemplates || {},
           quizHistory: Array.isArray(loaded.quizHistory) ? loaded.quizHistory : [],
-          errorBook: Array.isArray(loaded.errorBook) ? loaded.errorBook : []
+          errorBook: Array.isArray(loaded.errorBook) ? loaded.errorBook : [],
+          fcBookmarks: (loaded.fcBookmarks && typeof loaded.fcBookmarks === 'object') ? loaded.fcBookmarks : {},
+          fcLastStudy: loaded.fcLastStudy || null,
+          fcHistory: Array.isArray(loaded.fcHistory) ? loaded.fcHistory : [],
+          spProgress: loaded.spProgress || { deck: 'all', index: 0, wordId: '' },
+          spBookmarks: (loaded.spBookmarks && typeof loaded.spBookmarks === 'object') ? loaded.spBookmarks : {},
+          spLastStudy: loaded.spLastStudy || null
         });
       }
     }
@@ -1568,7 +1605,7 @@
       document.querySelectorAll('.nav-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
       document.querySelectorAll('.module-view').forEach(s => s.classList.toggle('active', s.id === 'tab-' + tabId));
       if (tabId === 'dashboard') renderDashboard();
-      if (tabId === 'flashcards') { populateDeckSelectors(); rebuildFlashcardQueue(true); }
+      if (tabId === 'flashcards') { populateDeckSelectors(); const _pw = window._bootPreferWordId || ''; window._bootPreferWordId = ''; rebuildFlashcardQueue(true, _pw || null, fcIndex); }
       if (tabId === 'spelling') { populateDeckSelectors(); renderSpellingCard(); }
       if (tabId === 'vocab') { populateDeckSelectors(); renderVocabLab(); }
       if (tabId === 'reading') { populateReadingSelector(); renderReadingArticle(); }
@@ -1581,6 +1618,7 @@
 
     function jumpToWordInFlashcards(wordObj) {
       if (!wordObj) return;
+      _fcPeekMode = true;
       const dEl = document.getElementById('fc-deck-select');
       const cEl = document.getElementById('fc-cat-select');
       const sEl = document.getElementById('fc-status-select');
@@ -1588,12 +1626,12 @@
       if (cEl) cEl.value = 'all';
       if (sEl) sEl.value = 'all';
       switchTab('flashcards');
-      rebuildFlashcardQueue(false);
+      rebuildFlashcardQueue(false, wordObj.id, 0);
       const idx = fcQueue.findIndex(x => x.id === wordObj.id || normWord(x.word) === normWord(wordObj.word));
       if (idx !== -1) {
         fcIndex = idx;
         fcFlipped = false;
-        renderFlashcard();
+        renderFlashcard(false);
       }
       const inp = document.getElementById('global-search-input');
       if (inp) inp.blur();
@@ -1852,7 +1890,210 @@
       rebuildFlashcardQueue(false);
     }
 
-    function rebuildFlashcardQueue(keepOrder) {
+    let fcSideTab = 'queue';
+    let _fcPeekMode = false;
+
+    function getFcBookmarkKey(deckVal, catVal) {
+      return (deckVal || 'all') + '::' + (catVal || 'all');
+    }
+
+    function recordFcHistory(card) {
+      if (!card || !card.id) return;
+      if (!Array.isArray(appState.fcHistory)) appState.fcHistory = [];
+      const nowIso = new Date().toISOString();
+      const idx = appState.fcHistory.findIndex(h => h.id === card.id);
+      const item = {
+        id: card.id,
+        word: card.word,
+        meaning: String(card.meaning || '').slice(0, 36),
+        deckId: card.deckId || 'all',
+        ts: nowIso
+      };
+      if (idx !== -1) appState.fcHistory.splice(idx, 1);
+      appState.fcHistory.unshift(item);
+      if (appState.fcHistory.length > 80) appState.fcHistory.length = 80;
+    }
+
+    function saveFcStudyPosition(card, isPrimaryStudy) {
+      if (!card || window._restoringUI) return;
+      const curDeck = document.getElementById('fc-deck-select')?.value || 'all';
+      const curCat = document.getElementById('fc-cat-select')?.value || 'all';
+      const curSt = document.getElementById('fc-status-select')?.value || 'all';
+      const nowIso = new Date().toISOString();
+      if (!appState.fcBookmarks || typeof appState.fcBookmarks !== 'object') appState.fcBookmarks = {};
+      const snap = { deck: curDeck, cat: curCat, status: curSt, index: fcIndex, wordId: card.id, word: card.word, ts: nowIso };
+      appState.fcProgress = snap;
+      if (!_fcPeekMode) {
+        appState.fcBookmarks[getFcBookmarkKey(curDeck, curCat)] = snap;
+        if (isPrimaryStudy || !appState.fcLastStudy) {
+          appState.fcLastStudy = snap;
+        }
+      }
+      saveState();
+    }
+
+    function setFcSideTab(tab) {
+      fcSideTab = tab === 'history' ? 'history' : 'queue';
+      const qBtn = document.getElementById('fc-side-tab-queue');
+      const hBtn = document.getElementById('fc-side-tab-history');
+      const locBtn = document.getElementById('fc-locate-btn');
+      if (qBtn) qBtn.classList.toggle('active', fcSideTab === 'queue');
+      if (hBtn) hBtn.classList.toggle('active', fcSideTab === 'history');
+      if (locBtn) locBtn.style.display = fcSideTab === 'queue' ? '' : 'none';
+      renderFcSideList();
+    }
+
+    function scrollFcIndexToCurrent() {
+      const curBtn = document.querySelector('#fc-index-list .deck-index-btn.current');
+      if (curBtn) curBtn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+
+    let _fcSearchMatches = [];
+
+    function closeFcWordSearch() {
+      const box = document.getElementById('fc-word-search-results');
+      if (box) box.style.display = 'none';
+    }
+
+    function renderFcWordSearchResults() {
+      const inp = document.getElementById('fc-word-search');
+      const box = document.getElementById('fc-word-search-results');
+      if (!inp || !box) return;
+      const q = inp.value.trim().toLowerCase();
+      if (!q) {
+        _fcSearchMatches = [];
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      const inQueue = [];
+      for (let i = 0; i < fcQueue.length; i++) {
+        const v = fcQueue[i];
+        const w = String(v.word || '').toLowerCase();
+        const m = String(v.meaning || '').toLowerCase();
+        let score = 0;
+        if (w === q) score = 100;
+        else if (w.startsWith(q)) score = 70;
+        else if (w.includes(q)) score = 40;
+        else if (m.includes(q)) score = 20;
+        if (score > 0) inQueue.push({ v, idx: i, inCurQueue: true, score });
+      }
+      inQueue.sort((a, b) => b.score - a.score || a.idx - b.idx);
+      let results = inQueue.slice(0, 10);
+
+      if (!results.length) {
+        const all = getAllVocab();
+        const fromAll = [];
+        for (let i = 0; i < all.length; i++) {
+          const v = all[i];
+          const w = String(v.word || '').toLowerCase();
+          const m = String(v.meaning || '').toLowerCase();
+          let score = 0;
+          if (w === q) score = 100;
+          else if (w.startsWith(q)) score = 70;
+          else if (w.includes(q)) score = 40;
+          else if (m.includes(q)) score = 20;
+          if (score > 0) fromAll.push({ v, idx: -1, inCurQueue: false, score });
+        }
+        fromAll.sort((a, b) => b.score - a.score);
+        results = fromAll.slice(0, 10);
+      }
+
+      _fcSearchMatches = results;
+      if (!results.length) {
+        box.innerHTML = '<div style="padding:10px 12px;color:var(--on-surface-variant);font-size:0.82rem;">未找到匹配的单词</div>';
+        box.style.display = 'block';
+        return;
+      }
+
+      box.innerHTML = results.map((item, k) => {
+        const st = getWordStatus(item.v.id);
+        const stTxt = st === 'mastered' ? '已掌握' : st === 'review' ? '需复习' : '';
+        const posTxt = item.inCurQueue ? ('#' + (item.idx + 1)) : '全词库';
+        return `<button type="button" onpointerdown="event.preventDefault();selectFcSearchResult(${k});" onclick="selectFcSearchResult(${k});" style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border:none;border-bottom:var(--hairline);background:transparent;color:var(--on-surface);text-align:left;cursor:pointer;font-size:0.84rem;">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <span class="mono" style="color:var(--primary);font-size:0.76rem;margin-right:6px;">${posTxt}</span>
+            <strong>${escapeHtml(item.v.word)}</strong>
+            <span style="color:var(--on-surface-variant);font-size:0.78rem;margin-left:6px;">${escapeHtml(String(item.v.meaning || '').slice(0, 26))}</span>
+          </span>
+          ${stTxt ? `<span class="label" style="flex-shrink:0;font-size:0.74rem;color:var(--on-surface-variant);">${stTxt}</span>` : ''}
+        </button>`;
+      }).join('');
+      box.style.display = 'block';
+    }
+
+    function selectFcSearchResult(k) {
+      const item = _fcSearchMatches[k];
+      if (!item) return;
+      const inp = document.getElementById('fc-word-search');
+      if (inp) { inp.value = ''; inp.blur(); }
+      closeFcWordSearch();
+      if (item.inCurQueue && item.idx >= 0 && item.idx < fcQueue.length) {
+        _fcPeekMode = false;
+        fcIndex = item.idx;
+        fcFlipped = false;
+        renderFlashcard(true);
+        scrollFcIndexToCurrent();
+      } else {
+        jumpToHistoryWord(item.v.id);
+      }
+    }
+
+    function handleFcWordSearchKey(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (_fcSearchMatches.length) selectFcSearchResult(0);
+      } else if (e.key === 'Escape') {
+        closeFcWordSearch();
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const box = document.getElementById('fc-word-search-results');
+      const inp = document.getElementById('fc-word-search');
+      if (!box || box.style.display === 'none') return;
+      if (e.target !== inp && !box.contains(e.target)) closeFcWordSearch();
+    });
+
+    function resumeLastStudyProgress() {
+      const anchor = appState.fcLastStudy || appState.fcProgress;
+      if (!anchor) { showToast('暂无可定位的历史进度。', 'error'); return; }
+      _fcPeekMode = false;
+      const dEl = document.getElementById('fc-deck-select');
+      const cEl = document.getElementById('fc-cat-select');
+      const sEl = document.getElementById('fc-status-select');
+      if (dEl && Array.from(dEl.options).some(o => o.value === anchor.deck)) dEl.value = anchor.deck;
+      if (cEl && Array.from(cEl.options).some(o => o.value === anchor.cat)) cEl.value = anchor.cat;
+      if (sEl && Array.from(sEl.options).some(o => o.value === anchor.status)) sEl.value = anchor.status;
+      rebuildFlashcardQueue(false, anchor.wordId, anchor.index);
+      scrollFcIndexToCurrent();
+      showToast('已定位到上次学习进度：' + (anchor.word || ('第 ' + (fcIndex + 1) + ' 词')), 'success');
+    }
+
+    function jumpToHistoryWord(wordId) {
+      const all = getAllVocab();
+      const target = all.find(v => v.id === wordId);
+      if (!target) { showToast('未找到该单词。', 'error'); return; }
+      // Check if word is already in current queue
+      const inCur = fcQueue.findIndex(v => v.id === wordId);
+      if (inCur !== -1) {
+        fcIndex = inCur;
+        fcFlipped = false;
+        renderFlashcard(false);
+        return;
+      }
+      _fcPeekMode = true;
+      const dEl = document.getElementById('fc-deck-select');
+      const cEl = document.getElementById('fc-cat-select');
+      const sEl = document.getElementById('fc-status-select');
+      if (dEl) dEl.value = 'all';
+      if (cEl) cEl.value = 'all';
+      if (sEl) sEl.value = 'all';
+      rebuildFlashcardQueue(false, wordId, 0);
+      showToast('已定位到「' + target.word + '」，点“回到上次进度”可随时返回。', 'success');
+    }
+
+    function rebuildFlashcardQueue(keepOrder, preferWordId, preferIndex) {
       const deckVal = document.getElementById('fc-deck-select')?.value || 'all';
       const catVal = document.getElementById('fc-cat-select')?.value || 'all';
       const stVal = document.getElementById('fc-status-select')?.value || 'all';
@@ -1866,9 +2107,40 @@
         if (stVal === 'mastered' && st !== 'mastered') return false;
         return true;
       });
-      if (!keepOrder || fcIndex >= fcQueue.length) fcIndex = 0;
+
+      if (!fcQueue.length) {
+        fcIndex = 0;
+        fcFlipped = false;
+        renderFlashcard(false);
+        return;
+      }
+
+      if (preferWordId) {
+        const foundIdx = fcQueue.findIndex(v => v.id === preferWordId);
+        if (foundIdx !== -1) {
+          fcIndex = foundIdx;
+        } else if (typeof preferIndex === 'number' && preferIndex >= 0) {
+          fcIndex = Math.min(preferIndex, fcQueue.length - 1);
+        } else {
+          fcIndex = 0;
+        }
+      } else if (!keepOrder) {
+        // Auto-restore this deck+category's saved bookmark instead of resetting to 0!
+        const bKey = getFcBookmarkKey(deckVal, catVal);
+        const bm = (appState.fcBookmarks && appState.fcBookmarks[bKey]) || null;
+        if (bm && bm.wordId) {
+          const foundIdx = fcQueue.findIndex(v => v.id === bm.wordId);
+          if (foundIdx !== -1) fcIndex = foundIdx;
+          else if (typeof bm.index === 'number' && bm.index >= 0) fcIndex = Math.min(bm.index, fcQueue.length - 1);
+          else fcIndex = 0;
+        } else {
+          fcIndex = 0;
+        }
+      } else if (fcIndex >= fcQueue.length) {
+        fcIndex = fcQueue.length - 1;
+      }
       fcFlipped = false;
-      renderFlashcard();
+      renderFlashcard(false);
     }
 
     function shuffleFlashcards() {
@@ -1876,35 +2148,46 @@
         const j = Math.floor(Math.random() * (i + 1));
         [fcQueue[i], fcQueue[j]] = [fcQueue[j], fcQueue[i]];
       }
+      _fcPeekMode = false;
       fcIndex = 0;
       fcFlipped = false;
-      renderFlashcard();
+      renderFlashcard(false);
     }
 
     function flipFlashcard() {
       if (!fcQueue.length) return;
       fcFlipped = !fcFlipped;
       document.getElementById('fc-card-el').classList.toggle('flipped', fcFlipped);
+      if (fcFlipped && fcQueue[fcIndex]) {
+        recordFcHistory(fcQueue[fcIndex]);
+        saveFcStudyPosition(fcQueue[fcIndex], true);
+        updateFcResumeUi();
+      }
     }
 
     function prevFlashcard() {
       if (!fcQueue.length) return;
+      _fcPeekMode = false;
       fcIndex = (fcIndex - 1 + fcQueue.length) % fcQueue.length;
       fcFlipped = false;
-      renderFlashcard();
+      renderFlashcard(true);
     }
 
     function nextFlashcard() {
       if (!fcQueue.length) return;
+      _fcPeekMode = false;
+      if (fcQueue[fcIndex]) recordFcHistory(fcQueue[fcIndex]);
       fcIndex = (fcIndex + 1) % fcQueue.length;
       fcFlipped = false;
-      renderFlashcard();
+      renderFlashcard(true);
     }
 
     function markCurrentFlashcard(st) {
       if (!fcQueue.length) return;
+      _fcPeekMode = false;
       const card = fcQueue[fcIndex];
       setWordStatus(card.id, st);
+      recordFcHistory(card);
       if (st === 'review') {
         addWordToErrorBook(card, card.word);
       } else if (st === 'mastered') {
@@ -1916,42 +2199,111 @@
       const stFilter = document.getElementById('fc-status-select')?.value || 'all';
       if (stFilter !== 'all') {
         rebuildFlashcardQueue(true);
+        if (fcQueue[fcIndex]) saveFcStudyPosition(fcQueue[fcIndex], true);
       } else {
         fcIndex = (fcIndex + 1) % fcQueue.length;
         fcFlipped = false;
-        renderFlashcard();
+        renderFlashcard(true);
       }
     }
 
     function speakFlashcardWord(e) { if (e) e.stopPropagation(); if (fcQueue[fcIndex]) speakText(fcQueue[fcIndex].word); }
     function speakFlashcardExample(e) { if (e) e.stopPropagation(); if (fcQueue[fcIndex]) speakText(fcQueue[fcIndex].exEn); }
 
-    function renderFlashcard() {
+    function updateFcResumeUi() {
+      const btn = document.getElementById('fc-resume-btn');
+      const hint = document.getElementById('fc-bookmark-hint');
+      const hTab = document.getElementById('fc-side-tab-history');
+      const histLen = Array.isArray(appState.fcHistory) ? appState.fcHistory.length : 0;
+      if (hTab) hTab.textContent = '最近学过 (' + histLen + ')';
+
+      const anchor = appState.fcLastStudy;
+      const curCard = fcQueue[fcIndex];
+      if (btn) {
+        if (anchor && anchor.word && (!curCard || curCard.id !== anchor.wordId)) {
+          btn.style.display = 'inline-flex';
+          btn.textContent = '回到上次：' + anchor.word + ' (#' + ((anchor.index || 0) + 1) + ')';
+        } else {
+          btn.style.display = 'none';
+        }
+      }
+      if (hint) {
+        if (curCard) {
+          hint.textContent = (_fcPeekMode ? '临时查看模式 · ' : '已自动保存进度 · ') + '当前第 ' + (fcIndex + 1) + ' / ' + fcQueue.length + ' 词（' + curCard.word + '）';
+        } else {
+          hint.textContent = '进度自动按词包保存，切词包或查词不丢失。';
+        }
+      }
+    }
+
+    function renderFcSideList() {
+      const idxList = document.getElementById('fc-index-list');
+      if (!idxList) return;
+      if (fcSideTab === 'history') {
+        const hist = Array.isArray(appState.fcHistory) ? appState.fcHistory : [];
+        if (!hist.length) {
+          idxList.innerHTML = '<div style="padding:1rem;color:var(--on-surface-variant);font-size:0.85rem;">还没有学习记录，翻卡或标记单词后会自动记录在这里，随时一键定位。</div>';
+          return;
+        }
+        const curId = fcQueue[fcIndex]?.id || '';
+        idxList.innerHTML = hist.map((h) => {
+          const s = getWordStatus(h.id);
+          const sTxt = s === 'mastered' ? '已掌握' : s === 'review' ? '需复习' : '已浏览';
+          const tTxt = h.ts ? h.ts.slice(5, 16).replace('T', ' ') : '';
+          return `<button type="button" class="deck-index-btn ${h.id === curId ? 'current' : ''}" onclick="jumpToHistoryWord('${escapeJs(h.id)}')">
+            <span><strong>${escapeHtml(h.word)}</strong> <span style="color:var(--on-surface-variant);font-size:0.78rem;">${escapeHtml(h.meaning || '')}</span></span>
+            <span class="label">${escapeHtml(sTxt)}${tTxt ? ' · ' + tTxt : ''}</span>
+          </button>`;
+        }).join('');
+        return;
+      }
+
+      if (!fcQueue.length) {
+        idxList.innerHTML = '<div style="padding:1rem;color:var(--on-surface-variant);font-size:0.85rem;">队列为空</div>';
+        return;
+      }
+      // Fast windowed rendering around fcIndex (±45 cards) so 5000-word decks stay ultra smooth
+      const WINDOW = 45;
+      const start = Math.max(0, fcIndex - WINDOW);
+      const end = Math.min(fcQueue.length, fcIndex + WINDOW + 1);
+      let htmlParts = [];
+      if (start > 0) {
+        htmlParts.push(`<button type="button" class="deck-index-btn" style="justify-content:center;color:var(--primary);" onclick="fcIndex=Math.max(0,${start - 1});fcFlipped=false;renderFlashcard(true);">↑ 前面还有 ${start} 词（点击上翻）</button>`);
+      }
+      for (let i = start; i < end; i++) {
+        const item = fcQueue[i];
+        const s = getWordStatus(item.id);
+        const sTxt = s === 'mastered' ? '已掌握' : s === 'review' ? '需复习' : (item.catLabel || '');
+        htmlParts.push(`<button type="button" class="deck-index-btn ${i === fcIndex ? 'current' : ''}" onclick="_fcPeekMode=false;fcIndex=${i};fcFlipped=false;renderFlashcard(true);">
+          <span><span class="mono" style="color:var(--on-surface-variant);font-size:0.76rem;margin-right:6px;">#${i + 1}</span>${escapeHtml(item.word)}</span>
+          <span class="label">${escapeHtml(sTxt)}</span>
+        </button>`);
+      }
+      if (end < fcQueue.length) {
+        htmlParts.push(`<button type="button" class="deck-index-btn" style="justify-content:center;color:var(--primary);" onclick="fcIndex=${end};fcFlipped=false;renderFlashcard(true);">↓ 后面还有 ${fcQueue.length - end} 词（点击下翻）</button>`);
+      }
+      idxList.innerHTML = htmlParts.join('');
+    }
+
+    function renderFlashcard(recordProgress) {
       const empty = document.getElementById('fc-empty');
       const wrap = document.getElementById('fc-stage-wrap');
       const counter = document.getElementById('fc-counter');
-      const idxList = document.getElementById('fc-index-list');
       if (!fcQueue.length) {
         empty.style.display = 'block';
         wrap.style.display = 'none';
         counter.textContent = '0 / 0';
-        idxList.innerHTML = '<div style="padding:1rem;color:var(--on-surface-variant);font-size:0.85rem;">队列为空</div>';
+        renderFcSideList();
+        updateFcResumeUi();
         return;
       }
       empty.style.display = 'none';
       wrap.style.display = 'block';
       counter.textContent = `${fcIndex + 1} / ${fcQueue.length}`;
-      if (!window._restoringUI) {
-        const curDeck = document.getElementById('fc-deck-select')?.value || 'all';
-        const curCat = document.getElementById('fc-cat-select')?.value || 'all';
-        const curSt = document.getElementById('fc-status-select')?.value || 'all';
-        const prev = appState.fcProgress || {};
-        if (prev.deck !== curDeck || prev.cat !== curCat || prev.status !== curSt || prev.index !== fcIndex) {
-          appState.fcProgress = { deck: curDeck, cat: curCat, status: curSt, index: fcIndex };
-          saveState();
-        }
-      }
       const c = fcQueue[fcIndex];
+      if (recordProgress) {
+        saveFcStudyPosition(c, true);
+      }
       document.getElementById('fc-card-el').classList.toggle('flipped', fcFlipped);
       document.getElementById('fc-front-cat').textContent = c.catLabel || CAT_LABELS[c.cat] || c.cat;
       document.getElementById('fc-back-cat').textContent = c.catLabel || CAT_LABELS[c.cat] || c.cat;
@@ -1973,14 +2325,8 @@
       else if (st === 'review') { badge.style.display = 'inline-flex'; badge.className = 'tag tag-warning'; badge.textContent = '需复习'; }
       else { badge.style.display = 'none'; }
 
-      idxList.innerHTML = fcQueue.map((item, i) => {
-        const s = getWordStatus(item.id);
-        const sTxt = s === 'mastered' ? '已掌握' : s === 'review' ? '需复习' : (item.catLabel || '');
-        return `<button type="button" class="deck-index-btn ${i === fcIndex ? 'current' : ''}" onclick="fcIndex=${i};fcFlipped=false;renderFlashcard();">
-          <span>${escapeHtml(item.word)}</span>
-          <span class="label">${escapeHtml(sTxt)}</span>
-        </button>`;
-      }).join('');
+      renderFcSideList();
+      updateFcResumeUi();
     }
 
     document.addEventListener('keydown', e => {
@@ -1992,13 +2338,183 @@
       else if (e.key === 'ArrowLeft') prevFlashcard();
     });
 
-    function changeSpellingDeck(deckId) {
+    let _spPeekMode = false;
+    let _spSearchMatches = [];
+
+    function saveSpStudyPosition(item, isPrimary) {
+      if (!item || spWrongOnly || window._restoringUI) return;
+      const curDeck = document.getElementById('sp-deck-select')?.value || 'all';
+      if (!appState.spBookmarks || typeof appState.spBookmarks !== 'object') appState.spBookmarks = {};
+      const snap = { deck: curDeck, index: spIdx, wordId: item.id, word: item.word, ts: new Date().toISOString() };
+      appState.spProgress = snap;
+      if (!_spPeekMode) {
+        appState.spBookmarks[curDeck] = snap;
+        if (isPrimary || !appState.spLastStudy) appState.spLastStudy = snap;
+      }
+      saveState();
+    }
+
+    function updateSpResumeUi() {
+      const btn = document.getElementById('sp-resume-btn');
+      const hint = document.getElementById('sp-bookmark-hint');
+      const cur = spDeck[spIdx];
+      const anchor = appState.spLastStudy;
+      if (btn) {
+        if (anchor && anchor.word && (!cur || cur.id !== anchor.wordId || spWrongOnly)) {
+          btn.style.display = 'inline-flex';
+          btn.textContent = '回到上次：' + anchor.word + ' (#' + ((anchor.index || 0) + 1) + ')';
+        } else {
+          btn.style.display = 'none';
+        }
+      }
+      if (hint) {
+        if (spWrongOnly) {
+          hint.textContent = '易错词专项模式 · 点“回到上次”可随时返回原进度';
+        } else if (cur) {
+          hint.textContent = (_spPeekMode ? '临时定位模式 · ' : '已自动保存拼写进度 · ') + '当前第 ' + (spIdx + 1) + ' / ' + spDeck.length + ' 词';
+        }
+      }
+    }
+
+    function resumeLastSpellingProgress() {
+      const anchor = appState.spLastStudy || appState.spProgress;
+      if (!anchor) { showToast('暂无可定位的拼写进度。', 'error'); return; }
+      _spPeekMode = false;
+      spWrongOnly = false;
+      const sel = document.getElementById('sp-deck-select');
+      const targetDeck = anchor.deck || 'all';
+      if (sel && Array.from(sel.options).some(o => o.value === targetDeck)) sel.value = targetDeck;
+      changeSpellingDeck(sel ? sel.value : 'all', anchor.wordId, anchor.index);
+      showToast('已定位到上次拼写进度：' + (anchor.word || ('第 ' + (spIdx + 1) + ' 词')), 'success');
+    }
+
+    function closeSpWordSearch() {
+      const box = document.getElementById('sp-word-search-results');
+      if (box) box.style.display = 'none';
+    }
+
+    function renderSpWordSearchResults() {
+      const inp = document.getElementById('sp-word-search');
+      const box = document.getElementById('sp-word-search-results');
+      if (!inp || !box) return;
+      const q = inp.value.trim().toLowerCase();
+      if (!q) {
+        _spSearchMatches = [];
+        box.style.display = 'none';
+        box.innerHTML = '';
+        return;
+      }
+      const inDeck = [];
+      for (let i = 0; i < spDeck.length; i++) {
+        const v = spDeck[i];
+        const w = String(v.word || '').toLowerCase();
+        const m = String(v.meaning || '').toLowerCase();
+        let score = 0;
+        if (w === q) score = 100;
+        else if (w.startsWith(q)) score = 70;
+        else if (w.includes(q)) score = 40;
+        else if (m.includes(q)) score = 20;
+        if (score > 0) inDeck.push({ v, idx: i, inCurDeck: true, score });
+      }
+      inDeck.sort((a, b) => b.score - a.score || a.idx - b.idx);
+      let results = inDeck.slice(0, 10);
+
+      if (!results.length) {
+        const all = getAllVocab();
+        const fromAll = [];
+        for (let i = 0; i < all.length; i++) {
+          const v = all[i];
+          const w = String(v.word || '').toLowerCase();
+          const m = String(v.meaning || '').toLowerCase();
+          let score = 0;
+          if (w === q) score = 100;
+          else if (w.startsWith(q)) score = 70;
+          else if (w.includes(q)) score = 40;
+          else if (m.includes(q)) score = 20;
+          if (score > 0) fromAll.push({ v, idx: -1, inCurDeck: false, score });
+        }
+        fromAll.sort((a, b) => b.score - a.score);
+        results = fromAll.slice(0, 10);
+      }
+
+      _spSearchMatches = results;
+      if (!results.length) {
+        box.innerHTML = '<div style="padding:10px 12px;color:var(--on-surface-variant);font-size:0.82rem;">未找到匹配的单词</div>';
+        box.style.display = 'block';
+        return;
+      }
+
+      box.innerHTML = results.map((item, k) => {
+        const posTxt = item.inCurDeck ? ('#' + (item.idx + 1)) : '全词库';
+        return `<button type="button" onpointerdown="event.preventDefault();selectSpSearchResult(${k});" onclick="selectSpSearchResult(${k});" style="display:flex;width:100%;justify-content:space-between;align-items:center;gap:8px;padding:8px 12px;border:none;border-bottom:var(--hairline);background:transparent;color:var(--on-surface);text-align:left;cursor:pointer;font-size:0.84rem;">
+          <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
+            <span class="mono" style="color:var(--primary);font-size:0.76rem;margin-right:6px;">${posTxt}</span>
+            <strong>${escapeHtml(item.v.word)}</strong>
+            <span style="color:var(--on-surface-variant);font-size:0.78rem;margin-left:6px;">${escapeHtml(String(item.v.meaning || '').slice(0, 26))}</span>
+          </span>
+        </button>`;
+      }).join('');
+      box.style.display = 'block';
+    }
+
+    function selectSpSearchResult(k) {
+      const item = _spSearchMatches[k];
+      if (!item) return;
+      const inp = document.getElementById('sp-word-search');
+      if (inp) { inp.value = ''; inp.blur(); }
+      closeSpWordSearch();
+      spWrongOnly = false;
+      if (item.inCurDeck && item.idx >= 0 && item.idx < spDeck.length) {
+        _spPeekMode = false;
+        spIdx = item.idx;
+        renderSpellingCard(true);
+      } else {
+        _spPeekMode = true;
+        const sel = document.getElementById('sp-deck-select');
+        if (sel) sel.value = 'all';
+        changeSpellingDeck('all', item.v.id, 0);
+        showToast('已定位到「' + item.v.word + '」，点“回到上次”可随时返回原进度。', 'success');
+      }
+    }
+
+    function handleSpWordSearchKey(e) {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        if (_spSearchMatches.length) selectSpSearchResult(0);
+      } else if (e.key === 'Escape') {
+        closeSpWordSearch();
+      }
+    }
+
+    document.addEventListener('click', (e) => {
+      const box = document.getElementById('sp-word-search-results');
+      const inp = document.getElementById('sp-word-search');
+      if (!box || box.style.display === 'none') return;
+      if (e.target !== inp && !box.contains(e.target)) closeSpWordSearch();
+    });
+
+    function changeSpellingDeck(deckId, preferWordId, preferIndex) {
       spWrongOnly = false;
       spDeck = deckId === 'all' ? getAllVocab() : getAllVocab().filter(v => v.deckId === deckId);
-      spIdx = 0;
+      if (preferWordId) {
+        const fi = spDeck.findIndex(v => v.id === preferWordId);
+        if (fi !== -1) spIdx = fi;
+        else if (typeof preferIndex === 'number' && preferIndex >= 0) spIdx = Math.min(preferIndex, Math.max(0, spDeck.length - 1));
+        else spIdx = 0;
+      } else {
+        const bm = (appState.spBookmarks && appState.spBookmarks[deckId || 'all']) || null;
+        if (bm && bm.wordId) {
+          const fi = spDeck.findIndex(v => v.id === bm.wordId);
+          if (fi !== -1) spIdx = fi;
+          else if (typeof bm.index === 'number' && bm.index >= 0) spIdx = Math.min(bm.index, Math.max(0, spDeck.length - 1));
+          else spIdx = 0;
+        } else {
+          spIdx = 0;
+        }
+      }
       const sel = document.getElementById('sp-deck-select');
-      document.getElementById('sp-deck-label').textContent = sel.options[sel.selectedIndex]?.text || '全部词库';
-      renderSpellingCard();
+      if (sel) document.getElementById('sp-deck-label').textContent = sel.options[sel.selectedIndex]?.text || '全部词库';
+      renderSpellingCard(false);
     }
 
     function setSpellingMode(m) {
@@ -2028,7 +2544,7 @@
       return spDeck[spIdx];
     }
 
-    function renderSpellingCard() {
+    function renderSpellingCard(recordProgress) {
       const item = getCurrentSpItem();
       if (!item) return;
       const sp = appState.spellingStats;
@@ -2064,6 +2580,8 @@
       document.getElementById('sp-feedback-box').style.display = 'none';
       document.getElementById('sp-retry-btn').style.display = 'none';
       document.getElementById('sp-submit-btn').style.display = 'inline-flex';
+      if (recordProgress) saveSpStudyPosition(item, true);
+      updateSpResumeUi();
       renderSpWrongList();
     }
 
@@ -2134,8 +2652,9 @@
 
     function prevSpellingWord() {
       if (!spDeck.length) return;
+      _spPeekMode = false;
       spIdx = (spIdx - 1 + spDeck.length) % spDeck.length;
-      renderSpellingCard();
+      renderSpellingCard(true);
       if (spMode === 'audio') setTimeout(playCurrentSpellingAudio, 120);
     }
 
@@ -2149,8 +2668,9 @@
           return;
         }
       }
+      _spPeekMode = false;
       spIdx = (spIdx + 1) % spDeck.length;
-      renderSpellingCard();
+      renderSpellingCard(true);
       if (spMode === 'audio') setTimeout(playCurrentSpellingAudio, 120);
     }
 
@@ -2166,8 +2686,20 @@
       }).join('');
     }
     function jumpToSpWord(id) {
+      const inCur = spDeck.findIndex(x => x.id === id);
+      if (inCur !== -1) {
+        _spPeekMode = true;
+        spIdx = inCur;
+        renderSpellingCard(false);
+        return;
+      }
       const w = getAllVocab().find(x => x.id === id);
-      if (w) { spDeck = [w]; spIdx = 0; renderSpellingCard(); }
+      if (w) {
+        _spPeekMode = true;
+        const sel = document.getElementById('sp-deck-select');
+        if (sel) sel.value = 'all';
+        changeSpellingDeck('all', w.id, 0);
+      }
     }
 
     function switchVocabSubtab(sub) {
@@ -3186,6 +3718,12 @@
         speechRate: appState.speechRate,
         activeTab: appState.activeTab,
         fcProgress: appState.fcProgress,
+        fcBookmarks: appState.fcBookmarks || {},
+        fcLastStudy: appState.fcLastStudy || null,
+        fcHistory: (appState.fcHistory || []).slice(0, 80),
+        spProgress: appState.spProgress || { deck: 'all', index: 0, wordId: '' },
+        spBookmarks: appState.spBookmarks || {},
+        spLastStudy: appState.spLastStudy || null,
         mastery: appState.mastery || {},
         spellingStats: appState.spellingStats,
         quizHistory: (appState.quizHistory || []).slice(-30),
@@ -3354,6 +3892,12 @@
           customEmailTemplates: incoming.customEmailTemplates || {},
           quizHistory: Array.isArray(incoming.quizHistory) ? incoming.quizHistory : [],
           errorBook: Array.isArray(incoming.errorBook) ? incoming.errorBook : [],
+          fcBookmarks: (incoming.fcBookmarks && typeof incoming.fcBookmarks === 'object') ? incoming.fcBookmarks : {},
+          fcLastStudy: incoming.fcLastStudy || null,
+          fcHistory: Array.isArray(incoming.fcHistory) ? incoming.fcHistory : [],
+          spProgress: incoming.spProgress || { deck: 'all', index: 0, wordId: '' },
+          spBookmarks: (incoming.spBookmarks && typeof incoming.spBookmarks === 'object') ? incoming.spBookmarks : {},
+          spLastStudy: incoming.spLastStudy || null,
           localUpdatedAt: cloudTime || new Date().toISOString()
         });
         const _appStr = JSON.stringify(appState);
@@ -3413,20 +3957,29 @@
 
     let autoSyncDirty = false;
     let lastAutoPullTs = 0;
+    let lastAutoPushTs = 0;
+    let syncRateLimitUntil = 0;
     let isSyncBusy = false;
 
     function scheduleAutoSync() {
       if (!syncConfig.autoSync || !syncConfig.token || !syncConfig.gistId) return;
       autoSyncDirty = true;
       clearTimeout(autoSyncTimer);
+      const now = Date.now();
+      const cooldownWait = Math.max(0, syncRateLimitUntil - now);
+      const minIntervalWait = Math.max(0, 12000 - (now - lastAutoPushTs));
+      const delay = Math.max(4000, minIntervalWait, cooldownWait);
       autoSyncTimer = setTimeout(() => {
+        if (Date.now() < syncRateLimitUntil) return;
         autoSyncDirty = false;
+        lastAutoPushTs = Date.now();
         syncPushToGist(true);
-      }, 600);
+      }, delay);
     }
 
     function flushAutoSyncOnHide() {
-      if (!autoSyncDirty || !syncConfig.autoSync || !syncConfig.token || !syncConfig.gistId) return;
+      if (!autoSyncDirty || !syncConfig.autoSync || !syncConfig.token || !syncConfig.gistId || Date.now() < syncRateLimitUntil) return;
+      lastAutoPushTs = Date.now();
       autoSyncDirty = false;
       clearTimeout(autoSyncTimer);
       const nowIso = new Date().toISOString();
@@ -3443,6 +3996,7 @@
           },
           body: _bodyStr
         });
+        lastAutoPushTs = Date.now();
         syncConfig.lastSyncAt = nowIso;
         const _scFlush = JSON.stringify(syncConfig);
         try { localStorage.setItem(SYNC_CONFIG_KEY, _scFlush); } catch (e) {}
@@ -3461,11 +4015,32 @@
       }
     });
 
-    function explainSyncError(status) {
-      if (status === 401) return 'Token 无效、已过期，或未勾选 gist 权限（401）。';
-      if (status === 403) return '权限不足或触发频率限制（403）。';
-      if (status === 404) return '找不到该 Gist ID，请核对是否复制完整（404）。';
-      return '请求失败，状态码：' + status;
+    async function explainSyncError(status, res) {
+      let detail = '';
+      let retryAfter = 0;
+      if (res) {
+        try {
+          const ra = parseInt(res.headers.get('Retry-After') || '0', 10);
+          if (!isNaN(ra) && ra > 0) retryAfter = ra;
+          const errJson = await res.json();
+          if (errJson && errJson.message) detail = String(errJson.message);
+        } catch (e) {}
+      }
+      if (status === 401) return 'Token 无效或已过期（401），请检查是否被 GitHub 吊销。';
+      if (status === 403) {
+        const lower = detail.toLowerCase();
+        if (lower.includes('rate limit') || retryAfter > 0) {
+          const waitSec = retryAfter || 60;
+          syncRateLimitUntil = Date.now() + waitSec * 1000;
+          return `触发 GitHub 频率限制（403），已自动冷却 ${waitSec} 秒，请稍等 1 分钟后再试。`;
+        }
+        if (lower.includes('personal access token') || lower.includes('scope') || lower.includes('accessible')) {
+          return 'Token 权限不足（403）：请确认使用的是 Classic Token（ghp_ 开头）且勾选了 gist 权限（Fine-grained Token 不支持 Gist）。';
+        }
+        return '权限不足或触发频率限制（403）' + (detail ? '：' + detail : '。');
+      }
+      if (status === 404) return '找不到该 Gist ID（404），请清空 Gist ID 重新推送创建，或核对 ID 是否完整。';
+      return '请求失败，状态码：' + status + (detail ? '（' + detail + '）' : '');
     }
 
     async function syncPushToGist(silent) {
@@ -3499,7 +4074,7 @@
           body: JSON.stringify(bodyObj)
         });
         if (!res.ok) {
-          const errText = explainSyncError(res.status);
+          const errText = await explainSyncError(res.status, res);
           if (msg) msg.textContent = errText;
           if (!silent) showToast(errText, 'error');
           return;
@@ -3542,7 +4117,7 @@
           }
         });
         if (!res.ok) {
-          const errText = explainSyncError(res.status);
+          const errText = await explainSyncError(res.status, res);
           if (msg) msg.textContent = errText;
           showToast(errText, 'error');
           return;
@@ -3577,7 +4152,13 @@
           customRoleplays: Array.isArray(incoming.customRoleplays) ? incoming.customRoleplays : [],
           customEmailTemplates: incoming.customEmailTemplates || {},
           quizHistory: Array.isArray(incoming.quizHistory) ? incoming.quizHistory : [],
-          errorBook: Array.isArray(incoming.errorBook) ? incoming.errorBook : []
+          errorBook: Array.isArray(incoming.errorBook) ? incoming.errorBook : [],
+          fcBookmarks: (incoming.fcBookmarks && typeof incoming.fcBookmarks === 'object') ? incoming.fcBookmarks : {},
+          fcLastStudy: incoming.fcLastStudy || null,
+          fcHistory: Array.isArray(incoming.fcHistory) ? incoming.fcHistory : [],
+          spProgress: incoming.spProgress || { deck: 'all', index: 0, wordId: '' },
+          spBookmarks: (incoming.spBookmarks && typeof incoming.spBookmarks === 'object') ? incoming.spBookmarks : {},
+          spLastStudy: incoming.spLastStudy || null
         });
         appState.localUpdatedAt = parsed.updatedAt || new Date().toISOString();
         const _appPull = JSON.stringify(appState);
@@ -3609,9 +4190,23 @@
       if (es) es.value = appState.emailVars.sender;
       if (ec) ec.value = appState.emailVars.company;
       if (ep) ep.value = appState.emailVars.product;
-      spDeck = getAllVocab();
+      const spAnchor = appState.spLastStudy || appState.spProgress || { deck: 'all', index: 0, wordId: '' };
+      const spSel = document.getElementById('sp-deck-select');
+      const spDeckId = (spSel && Array.from(spSel.options).some(o => o.value === spAnchor.deck)) ? spAnchor.deck : 'all';
+      if (spSel) spSel.value = spDeckId;
+      spDeck = spDeckId === 'all' ? getAllVocab() : getAllVocab().filter(v => v.deckId === spDeckId);
+      if (spAnchor.wordId) {
+        const sfi = spDeck.findIndex(v => v.id === spAnchor.wordId);
+        spIdx = sfi !== -1 ? sfi : Math.min(spAnchor.index || 0, Math.max(0, spDeck.length - 1));
+      } else {
+        spIdx = Math.min(spAnchor.index || 0, Math.max(0, spDeck.length - 1));
+      }
+      if (spSel) {
+        const spLbl = document.getElementById('sp-deck-label');
+        if (spLbl) spLbl.textContent = spSel.options[spSel.selectedIndex]?.text || '全部词库';
+      }
       window._restoringUI = true;
-      const fp = appState.fcProgress || { deck: 'all', cat: 'all', status: 'all', index: 0 };
+      const fp = appState.fcLastStudy || appState.fcProgress || { deck: 'all', cat: 'all', status: 'all', index: 0, wordId: '' };
       const fcDeckEl = document.getElementById('fc-deck-select');
       const fcCatEl = document.getElementById('fc-cat-select');
       const fcStEl = document.getElementById('fc-status-select');
@@ -3619,6 +4214,7 @@
       if (fcCatEl && Array.from(fcCatEl.options).some(o => o.value === fp.cat)) fcCatEl.value = fp.cat;
       if (fcStEl && Array.from(fcStEl.options).some(o => o.value === fp.status)) fcStEl.value = fp.status;
       fcIndex = typeof fp.index === 'number' && fp.index >= 0 ? fp.index : 0;
+      window._bootPreferWordId = fp.wordId || '';
       window._restoringUI = false;
       renderSyncUI();
       switchTab(appState.activeTab || 'dashboard', true);
